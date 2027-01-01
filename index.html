@@ -3516,9 +3516,31 @@ function parcels(){
  }
  return db.deliveries||[]
 }
-function courierNames(){return [...new Set(parcels().map(x=>x.courier))].sort()}
+const sriLankaCouriers=['Citypak','Domex','Fardar Express Domestic','Koombiyo Delivery','Prompt Xpress','Pronto Lanka','Royal Express','SL Post Courier']
+const courierClean=name=>name.trim().replace(/\s+/g,' ')
+function courierNames(){
+ const names=new Map()
+ for(const name of [...sriLankaCouriers,...(db.ops?.couriers||[]),...parcels().map(x=>x.courier)])names.set(courierClean(name).toLowerCase(),name)
+ return [...names.values()].sort((a,b)=>a.localeCompare(b))
+}
+function knownCourier(name){return courierNames().find(c=>courierClean(c).toLowerCase()===courierClean(name).toLowerCase())}
+function addCourier(){
+ modal('Add courier','<form class=grid onsubmit="event.preventDefault();saveCourier(this)">'+field('Courier name','provider','','text','required maxlength=60 autofocus')+'<p>Save the name once to use it on future deliveries. Tracking updates are entered manually.</p><button class=primary>Save courier</button></form><hr><h2>Available couriers</h2><p>'+courierNames().map(esc).join(' · ')+'</p>')
+}
+async function saveCourier(f){
+ const name=courierClean(f.elements.provider.value)
+ if(!name)return alert('Enter a courier name.')
+ if(knownCourier(name))return alert('This courier is already available.')
+ const d=structuredClone(db);d.ops??={};d.ops.couriers??=[];d.ops.couriers.push(name)
+ if(await save(d,'courier',{name}))toast(name+' added')
+}
+function pickCourier(d,locked){
+ if(locked)return field('Courier service','courier',d.courier,'text','readonly required')
+ return '<div class="wide grid courierPicker"><label>Choose a courier<select aria-label="Choose a courier" onchange="this.form.elements.courier.value=this.value;if(!this.value)this.form.elements.courier.focus()"><option value="">Other / enter a name</option>'+courierNames().map(c=>'<option '+(c===d.courier?'selected':'')+' value="'+esc(c)+'">'+esc(c)+'</option>').join('')+'</select></label>'+field('Courier service','courier',d.courier||'','text','required maxlength=60 list=couriers placeholder="Search or type a new courier" oninput="this.form.querySelector(\'select\').value=this.value"')+'<datalist id=couriers>'+courierNames().map(c=>'<option value="'+esc(c)+'"></option>').join('')+'</datalist></div>'
+}
+
 function deliveries(){
- return `<section class=shipPanel><div class="between wrap"><div><h2>Delivery tracking</h2><p>Update each parcel when the courier confirms its status. The deadline is three calendar days after dispatch.</p></div></div>
+ return `<section class=shipPanel><div class="between wrap"><div><h2>Delivery tracking</h2><p>Update each parcel when the courier confirms its status. The deadline is three calendar days after dispatch.</p></div>${btn("Add courier","addCourier()","plus","compact")}</div>
  <div class=shipTools><input id=parcelQ placeholder="Scan or search tracking number, customer, phone or product" aria-label="Search deliveries" value="${esc(parcelQuery)}" oninput="parcelQuery=this.value;showParcels()" onkeydown="if(event.key==='Enter'){event.preventDefault();event.stopPropagation();openScanned()}">
  <select aria-label="Filter courier" onchange="parcelCourier=this.value;showParcels()"><option value="">All couriers</option>${courierNames().map(c=>`<option ${c===parcelCourier?'selected':''}>${esc(c)}</option>`).join('')}</select>
  ${btn('Clear','resetParcels()','rotate-ccw','compact')}</div><div id=parcelResults>${parcelResults()}</div></section>`
@@ -3561,7 +3583,7 @@ function parcelForm(id=0,receiptId=0){
  const textField=(name,key,max,required=true)=>field(name,key,d[key]||'','text',(required?'required ':'')+'maxlength='+max+(locked?' readonly':'')+(key==='courier'?' list=couriers':'')+(key==='tracking'?' onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.form.elements.customer.focus()}"':'')) 
  modal(id?'Delivery #'+id:'New delivery',`<form class="form parcelForm" onsubmit="event.preventDefault();saveParcel(this,${id},${receiptId})">
  ${receiptId?'<b class=wide>Receipt #'+receiptId+'</b>':''}
- ${textField('Courier service','courier',60)}<datalist id=couriers>${courierNames().map(c=>'<option>'+esc(c)+'</option>').join('')}</datalist>
+ ${pickCourier(d,locked)}
  ${textField('Tracking number / barcode','tracking',90)}
  ${textField('Customer name','customer',80)}${textField('Phone (optional)','phone',30,false)}
  <div class=wide>${textField('Product name','product',360)}</div>
@@ -3581,6 +3603,7 @@ function parcelForm(id=0,receiptId=0){
 async function saveParcel(f,id,receipt){
  const data={...Object.fromEntries(new FormData(f)),id,receipt}
  try{
+  data.courier=knownCourier(data.courier)||courierClean(data.courier)
   const x=prepareDelivery(data,parcels(),db.me?.username||'Demo',supervisor(),i=>db.sales.find(s=>s.id===i))
   const d={...db,deliveries:[x,...parcels().filter(y=>y.id!==id)]}
   if(await save(d,'delivery',data)){
